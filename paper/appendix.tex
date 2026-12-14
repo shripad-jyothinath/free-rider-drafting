@@ -1,0 +1,43 @@
+\section{Free-rider routing in code}
+\label{app:code}
+The full change to the engine's router is shown below (C, from \texttt{engine/zkr.c}). \texttt{lock[t]} marks canvas rows, which always form a suffix of the pass. \texttt{bb} are the model's balancing biases, \texttt{NE}$=16$, and index 16 is the null expert. Verify rows are routed exactly as in the reference implementation, and their choices populate \texttt{allowed}.
+\begin{small}
+\begin{verbatim}
+int allowed[17] = {0}; allowed[NE] = 1;                 // null expert always allowed
+for (t = 0; t < T; t++) {                               // natural top-1 for every row
+  e = argmax_i(pr[t][i] + bb[i]); nat[t] = e;
+  if (!lock[t]) { route[t] = e; allowed[e] = 1; }       // verify rows: exact
+}
+if (MODE == 2)                                          // FR+B: admit B experts by canvas vote
+  for (b = 0; b < B; b++) allowed[argmax_{i not allowed} vote(i)] = 1;
+for (t = 0; t < T; t++) if (lock[t])                    // canvas rows
+  route[t] = (MODE == 0) ? nat[t] : argmax_{i : allowed[i]}(pr[t][i] + bb[i]);
+\end{verbatim}
+\end{small}
+
+\section{Policy calibration}
+\label{app:calib}
+$\hat q(g)$ is estimated from the calibration runs ($m=7$, items 100--105 of each prompt source) as the Laplace-smoothed fraction of drafts accepted given an accepted prefix, in ten margin bins whose edges are the deciles of all observed margins. Drafts after the first rejection carry no information about $q$ and are excluded. $\hat U(r)$ is the mean number of distinct non-null experts per layer among the first $r$ verify rows. For the natural canvas it also includes the canvas rows' experts. For FR$+B$ it adds the observed mean number of canvas-admitted experts. Figure~\ref{fig:calib} shows $\hat q$. Acceptance rises monotonically with the margin under every canvas rule, so the margin is a usable signal at zero cost.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.6\linewidth]{figs/calib.pdf}
+\caption{Calibration of the draft-acceptance model $\hat q$: probability that a draft is accepted given an accepted prefix, by drafting-margin decile, for each canvas routing rule (held-out calibration prompts).}
+\label{fig:calib}
+\end{figure}
+
+\section{Per-task results}
+\label{app:tasks}
+\input{tables/tasks}
+
+\section{Reproducing this paper}
+\label{app:repro}
+All numbers, tables and figures are produced from the released logs by \texttt{scripts/analyze.py}. Regenerating the logs requires the ZAYA1.5-8B-Diffusion checkpoint converted to int8 (\texttt{convert.py} in the repository) and about \NumComputeHours{} CPU hours on the laptop described in \S\ref{sec:setup}:
+\begin{small}
+\begin{verbatim}
+python scripts/bytes.py; python scripts/mkhot_clean.py      # byte table, drafting vocabulary
+scripts/run_calib.sh && python scripts/calib.py             # held-out policy tables
+scripts/run_grid.sh                                         # all configurations
+python scripts/replay.py && python scripts/analyze.py       # memory replay, tables, figures
+\end{verbatim}
+\end{small}

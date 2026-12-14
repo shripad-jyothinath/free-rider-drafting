@@ -1,0 +1,60 @@
+\section{Results}
+\label{sec:results}
+
+\begin{table}[t]
+\centering
+\caption{Cost of decoding the same \NumEvalTokens{} tokens (24 prompts, identical outputs in every row). \emph{Tok/pass}: committed tokens per forward pass. \emph{Experts/layer}: distinct experts loaded per layer and pass. \emph{MB/token}: weight + KV bytes read per committed token (Eq.~\ref{eq:beta}), with 95\% bootstrap CI over prompts. \emph{Replay}: tokens/s when exactly these bytes are streamed from DRAM (\S\ref{sec:setup}). \emph{CPU}: wall-clock decode speed of our compute-bound CPU engine.}
+\label{tab:main}
+\small
+\setlength{\tabcolsep}{4pt}
+\resizebox{\linewidth}{!}{\input{tables/main}}
+\end{table}
+
+\subsection{Single-forward speculation reads more bytes than AR}
+\label{sec:res:explosion}
+
+Table~\ref{tab:main} gives the main result. At the released setting ($m=7$, natural canvas), a pass commits \NumstmzerobzerondsevenTpp{} tokens but loads \NumstmzerobzerondsevenU{} experts per layer. Each committed token therefore costs \NumstmzerobzerondsevenMb{}\,MB, \NumstmzerobzerondsevenRel\% relative to AR decoding (\NumARmb\,MB). On a bandwidth-bound device, the released configuration would be \emph{slower} than not speculating at all.
+
+Figure~\ref{fig:breakdown} shows where the bytes go. Dense weights and the two heads are amortised over the committed tokens, as intended. Expert traffic, however, is not. Figure~\ref{fig:union} shows why: the number of distinct experts per layer grows almost linearly with the number of verify rows, close to the curve for independent routing. Two consecutive committed tokens choose the same expert in only \NumConsecSame\% of layer slots, against \NumChance\% under independent draws from the empirical expert distribution. A rejected draft therefore costs almost a full expert set (\NumExpertSet\,MB), while the dense part it could amortise is only \NumCzero\,MB per pass. On top of this, the canvas adds experts of its own, about \NumCanvasExtra{} per layer at $m=7$ (orange in Figure~\ref{fig:breakdown}), even though none of its outputs are kept.
+
+\begin{figure}[t]
+\centering
+\begin{minipage}[t]{0.49\linewidth}\centering
+\includegraphics[width=\linewidth]{figs/breakdown.pdf}
+\caption{Bytes per committed token by component, for AR, the released $m=7$ under each canvas rule, and the adaptive policy.}
+\label{fig:breakdown}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.49\linewidth}\centering
+\includegraphics[width=\linewidth]{figs/union.pdf}
+\caption{Distinct experts per layer among the first $r$ verify rows of a pass, measured, against independent uniform routing and no sharing at all.}
+\label{fig:union}
+\end{minipage}
+\end{figure}
+
+\subsection{Free-rider routing}
+\label{sec:res:fr}
+
+Free-rider routing removes the canvas from the expert bill. At $m=7$ it lowers the experts loaded per layer from \NumstmzerobzerondsevenU{} to \NumstmonebzerondsevenU{}, and bytes per token from \NumstmzerobzerondsevenMb{} to \NumstmonebzerondsevenMb\,MB. Restricting the canvas has a cost: drafts produced through borrowed experts are accepted less often. Tokens per pass fall from \NumstmzerobzerondsevenTpp{} to \NumstmonebzerondsevenTpp. Even so, the byte saving outweighs the lost acceptance at every draft count we tried (Figure~\ref{fig:bytesm}). The budgeted variants sit between the two in acceptance, but each admitted expert costs \NumExpertSet\,MB in every pass. Their acceptance gain does not pay for that: FR$+1$ and FR$+2$ read more bytes per token than plain FR in every configuration.
+
+\subsection{Byte-aware draft count}
+\label{sec:res:policy}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.62\linewidth]{figs/bytes_vs_m.pdf}
+\caption{Bytes per committed token against the number of drafts verified per pass, for each canvas rule (95\% CIs). Stars mark the adaptive policy at its average draft count. Dotted: the oracle drafter of Proposition~\ref{prop:floor} (all drafts accepted). Dashed: AR.}
+\label{fig:bytesm}
+\end{figure}
+
+Because rejected drafts are expensive, fewer drafts are better. Under FR, bytes per token fall monotonically as $m$ decreases from 7 (Figure~\ref{fig:bytesm}). The byte-aware policy chooses on average \NumdinkmonebzeroM{} drafts per pass, more when the drafting head is confident and none when it is not. It reaches \NumdinkmonebzeroMb\,MB per token, \NumdinkmonebzeroRel\% relative to AR and \NumBestVsReleased\% relative to the released configuration. \NumStaticVsDink
+
+The oracle curve in Figure~\ref{fig:bytesm} puts these numbers in context. With every draft accepted, ZAYA's weak routing locality would still allow \NumOracleTwo\% savings at two tokens per pass and \NumOracleEight\% at eight. The gap between the oracle and every real configuration is caused by rejected drafts. With acceptance rates of \NumdinkmonebzeroAcc--\NumstmzerobzerondsevenAcc\% per draft, the drafter, not the MoE, is the binding constraint. Free-rider routing and the draft-count policy remove the avoidable part of the expert cost, namely the canvas and drafts that are unlikely to be accepted. They cannot remove the cost of drafts that look likely to be accepted and then fail.
+
+\subsection{Losslessness, replay and wall-clock}
+\label{sec:res:lossless}
+
+\paragraph{Outputs.} Across all \NumConfigs{} speculative configurations and all 24 prompts, the emitted token sequences are identical (\NumLosslessPairs{} sequence comparisons, zero mismatches). They are also identical to step-by-step AR decoding through the engine's separate single-token path (\NumARmatch). This is the empirical counterpart of Proposition~\ref{prop:lossless}: the canvas rule changed what was drafted and how many tokens each pass committed, but not one committed token.
+
+\paragraph{Memory replay.} Streaming exactly the logged bytes of every pass from DRAM ranks the configurations in the same order as the byte model (Table~\ref{tab:main}, Spearman $\rho=\NumReplayRho$ between MB/token and replay time per token). On this machine the replay reaches \NumARreplay{} tok/s for AR, and the adaptive FR policy changes this by \NumBestReplayRel\%. The replay measures the memory system alone: it shows that the byte savings are realisable as bandwidth, not that a given accelerator would deliver them.
+
+\paragraph{CPU wall-clock.} On the laptop CPU, every speculative configuration is slower than AR (Table~\ref{tab:main}, last column), because a 10--25-row pass is compute-bound there. This is the regime in which the byte model does \emph{not} apply, and we report it so that the results are not misread as CPU speedups. Free-rider routing does not change the arithmetic of a pass. Its CPU cost is the same as natural routing's, up to the experts it no longer loads.

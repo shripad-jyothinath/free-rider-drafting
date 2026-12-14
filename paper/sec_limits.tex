@@ -1,0 +1,10 @@
+\section{Limitations}
+\label{sec:limits}
+
+\paragraph{Bytes are not wall-clock on this CPU.} The 20--25-row passes are compute-bound on the laptop CPU we used, so speculation is \emph{slower} than AR there in wall-clock terms, whatever the canvas rule (Table~\ref{tab:main}). Our cost claims rest on exact byte accounting and on a memory replay that streams each logged pass's bytes at real DRAM bandwidth. The replay is the decode time of an idealised bandwidth-bound device: it assumes compute and launch overheads are fully hidden, which a real accelerator only approaches. The ordering of configurations is identical under the byte model and the replay (\S\ref{sec:results}). We have not measured an accelerator kernel.
+
+\paragraph{One model, one engine.} All results are for ZAYA1.5-8B-Diffusion with top-1 routing over 16 experts, at batch size one, int8 weights, and our reconstruction of its single-forward procedure from the released checkpoint. Models with top-$k>1$ routing, shared experts or stronger routing locality will have different union curves. Free-rider routing remains lossless for any single-forward model whose verify rows do not attend to draft-only rows. Its acceptance cost, however, must be measured per model.
+
+\paragraph{Scale of the evaluation.} We use 24 evaluation prompts (8 each from three sources) and 18 calibration prompts, and generate 160 tokens per prompt. That is about \NumEvalTokens{} tokens and several thousand passes per configuration, enough for the bootstrap intervals in Table~\ref{tab:main} but not for fine per-task conclusions. Because outputs are identical across configurations, task accuracy is unaffected by construction and is not re-measured. Accuracy of the int8 engine itself is outside the scope of this paper.
+
+\paragraph{Greedy decoding only.} We study greedy acceptance. Free-rider routing carries over unchanged to lossless speculative \emph{sampling}~\citep{leviathan2023fast}, because the canvas only changes the draft distribution. The policy would then need $\hat q$ to model sampled acceptance.

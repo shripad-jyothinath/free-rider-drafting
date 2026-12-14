@@ -1,0 +1,79 @@
+\section{Background: single-forward speculative decoding in an MoE}
+\label{sec:background}
+
+\paragraph{The model.} ZAYA1.5-8B-Diffusion~\citep{zyphra2026zaya} is a 40-layer decoder with a top-1 mixture-of-experts (MoE) feed-forward block in every layer: 16 SwiGLU experts of width 2048 plus a \emph{null} (``skip'') expert whose output is zero. A small MLP router chooses one of the 17 options per token and layer. In all our runs the null expert was never selected, so every row loads one real expert per layer. The model ships with a masked-diffusion drafting head and is decoded with \emph{single-forward} self-speculation: drafting and verification share one forward pass of the same weights. No technical report has been released at the time of writing. We reconstructed the procedure from the model card and checkpoint; our implementation reproduces plain greedy decoding token-for-token (\S\ref{sec:setup}).
+
+\paragraph{One pass.} Let $n$ tokens be committed. A pass processes two groups of rows (Figure~\ref{fig:pass}):
+\begin{itemize}
+\item \textbf{verify rows} $\mathcal{V}=\{0,\dots,m\}$: the last committed token (the \emph{anchor}) followed by $m$ draft tokens $d_1,\dots,d_m$, at positions $n,\dots,n+m$, causal among themselves and attending to the KV cache;
+\item \textbf{canvas rows} $\mathcal{C}$: $c$ mask tokens at positions $n+1,\dots,n+c$ that attend to the cache, to the anchor and bidirectionally to each other, but \emph{not} to the drafts.
+\end{itemize}
+The verify rows are scored by the full 262k-token head. Under greedy acceptance, the longest prefix of drafts matching the model's own argmax is accepted, plus one corrected token, so a pass commits $\tau = A+1 \in [1, m+1]$ tokens. The hidden states of the canvas rows at the new frontier are decoded by the drafting head into the next pass's drafts. The released configuration uses $m=7$ and $c=16$. Because acceptance is exact, the output equals greedy autoregressive (AR) decoding for any choice of $m$.
+
+\paragraph{Where the bytes go.} At batch size one, decoding is memory-bound~\citep{williams2009roofline}. A pass reads the dense weights once (attention, router, the 262k head and the drafting head), the KV cache once, and, in every layer $\ell$, every expert chosen by \emph{any} row of the pass:
+\begin{equation}
+\mathrm{bytes(pass)} \;=\; C_0 + \kappa\, n + E \sum_{\ell=1}^{40} \bigl|\,U_\ell\,\bigr|, \qquad U_\ell = \{e_\ell(t) : t\in\mathcal{V}\cup\mathcal{C}\}\setminus\{\varnothing\},
+\label{eq:bytes}
+\end{equation}
+where $e_\ell(t)$ is the expert row $t$ is routed to, $\varnothing$ the null expert, $E$ the bytes of one expert matrix pair, $C_0$ the dense bytes and $\kappa$ the KV bytes per cached position. For our int8 engine (\S\ref{sec:setup}), $E=\NumEB$\,MB, so one expert in every layer costs $\NumExpertSet$\,MB, against $C_0=\NumCzero$\,MB. AR decoding reads $C_0' + \kappa n_t + E\,|\{\ell: e_\ell\neq\varnothing\}|$ bytes per token, where $C_0'$ omits the drafting head. Experts are therefore about \NumExpertShareAR\% of AR traffic. The quantity that matters on a bandwidth-bound device is \emph{bytes per committed token},
+\begin{equation}
+\beta \;=\; \frac{\sum_{\text{passes}} \mathrm{bytes(pass)}}{\sum_{\text{passes}} \tau}.
+\label{eq:beta}
+\end{equation}
+Two things inflate~\eqref{eq:bytes} relative to AR. Canvas rows route to experts of their own, and verify rows that end up rejected still load theirs. Both are forms of the "expert explosion" that prior work documents for separate-drafter speculation~\citep{mcdanel2026moespec,saxena2025cascade,xie2026ecospec}. Single-forward decoding adds a third source of rows, the canvas, which does not exist when a separate drafter is used.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.82\linewidth]{figs/pass.pdf}
+\caption{One single-forward pass with $m=3$ drafts and a canvas of $c$ mask rows. Verify rows (blue) decide the output; canvas rows (orange) only produce the next pass's drafts. Every row is routed to an expert in each MoE layer, and the pass must load the union. Free-rider routing restricts canvas rows to experts the verify rows already load (solid arrows). Dashed arrows show natural routing that would load a new expert.}
+\label{fig:pass}
+\end{figure}
+
+\section{Method}
+\label{sec:method}
+
+\subsection{Free-rider routing for draft-only rows}
+
+\begin{proposition}[Losslessness]
+\label{prop:lossless}
+In a single-forward pass, suppose (i) no verify row attends to a canvas row, and (ii) normalisation, routing and expert computation are row-wise. Then any modification of the canvas rows' routing leaves the verify rows' hidden states, and hence the committed tokens, bit-identical.
+\end{proposition}
+\begin{proof}
+By (i) and (ii), the computation graph of a verify row's hidden state at every layer contains no canvas-row node. Attention reads only the cache and earlier verify rows. Routing and the expert MLP act on the row itself. The acceptance rule reads only verify-row logits.
+\end{proof}
+
+Condition (i) holds by construction in ZAYA's mask. Condition (ii) also holds in our engine: experts are batched per expert, but each output row is a dot product of its own input row. Proposition~\ref{prop:lossless} licenses changing how draft-only rows are routed, which prior expert-budgeting methods cannot do without loss, because there every routed row is a verified row~\citep{mcdanel2026moespec,oncescu2026oea,chen2026des}. We define three canvas routing rules, applied layer by layer after the verify rows have been routed:
+\begin{itemize}
+\item \textbf{Natural} (the reference): each canvas row takes its own top-1 choice.
+\item \textbf{Free-rider (FR)}: canvas rows may only use experts in $V_\ell=\{e_\ell(t):t\in\mathcal{V}\}\cup\{\varnothing\}$. Each takes the highest-scoring allowed option (router probability plus the model's balancing bias, the same score the router uses). Then $U_\ell=V_\ell\setminus\{\varnothing\}$, so the canvas costs no expert bytes.
+\item \textbf{Budgeted free-rider (FR$+B$)}: before restriction, up to $B$ experts outside $V_\ell$ are admitted by plurality vote over the canvas rows' natural choices (ties broken by summed probability). The canvas costs at most $B$ expert loads per layer.
+\end{itemize}
+FR changes what the drafts are conditioned on, so it can lower acceptance. Whether the bytes it saves outweigh that is the empirical question of \S\ref{sec:results}. FR is a few lines in the router (Appendix~\ref{app:code}) and adds no work.
+
+\subsection{How much can speculation save in an MoE?}
+
+\begin{proposition}[What speculation can save]
+\label{prop:floor}
+Consider a pass that commits $\tau$ tokens, and let $a_\ell$ be the number of distinct experts among those $\tau$ tokens' own routing choices in layer $\ell$. The pass reads at least $C_0+E\sum_\ell a_\ell$ weight bytes. AR decoding of the same tokens reads $\tau C_0' + 40\,E\,\tau$ (with $C_0'\le C_0$ the dense bytes without the drafting head). Hence speculation saves at most
+\[
+\Bigl(C_0' - \tfrac{C_0}{\tau}\Bigr) \;+\; \tfrac{E}{\tau}\textstyle\sum_\ell (\tau - a_\ell)
+\]
+weight bytes per committed token. The first term is dense amortisation and the second is expert sharing among committed tokens.
+\end{proposition}
+\begin{proof}
+Every committed token is a verify row of the pass, so its expert is in $U_\ell$; hence $|U_\ell|\ge a_\ell$. Subtract from the AR cost of the same $\tau$ tokens.
+\end{proof}
+Rejected drafts and canvas rows only add to $|U_\ell|$. The expert term is won only to the extent that committed tokens share experts, and with weak routing locality that requires many tokens per pass. A useful reference point is the \emph{oracle drafter}, which proposes exactly the tokens the model will emit, so that all $m$ drafts are accepted and nothing else is routed. Its cost is $\beta_{\text{oracle}}(\tau)=\bigl(C_0+40E\,\bar U_v(\tau)\bigr)/\tau$ with $\tau=m+1$, where $\bar U_v(r)$ is the measured mean number of distinct experts among $r$ consecutive tokens. The gap between $\beta_{\text{oracle}}$ and what a real drafter achieves is caused entirely by rejected drafts and canvas rows, and that gap is what free-rider routing and the draft-count policy below attack.
+
+\subsection{Byte-aware draft count}
+
+Verify rows cost experts too. In ZAYA, consecutive tokens rarely share an expert (\S\ref{sec:results}), so each extra draft adds close to a full expert set ($\approx\NumExpertSet$\,MB) whether or not it is accepted. We therefore choose the number of drafts per pass, $m_t\le m_{\max}$, to minimise long-run bytes per token.
+
+\paragraph{Objective.} Passes are renewal cycles: each costs $X_t$ bytes and yields $\tau_t$ tokens. By the renewal-reward theorem~\citep{ross1996stochastic}, $\beta$ converges to $\mathbb{E}[X]/\mathbb{E}[\tau]$ under a stationary policy. Minimising this ratio is a fractional program. Dinkelbach's method~\citep{dinkelbach1967} reduces it to maximising $\mathbb{E}[\tau] - \lambda\,\mathbb{E}[X]$ at the optimal tokens-per-byte $\lambda^\star$. We use the running estimate $\lambda_t = \sum_{s<t}\tau_s / \sum_{s<t} X_s$, and in each pass solve
+\begin{equation}
+m_t \;=\; \arg\max_{0\le m\le m_{\max}} \Bigl(1 + \sum_{j=1}^{m}\prod_{i=1}^{j} \hat q(g_i)\Bigr) \;-\; \lambda_t\Bigl(C_0 + E\cdot 40\cdot \hat U(m+1)\Bigr),
+\label{eq:policy}
+\end{equation}
+where $g_i$ is the drafting head's margin for draft $i$ (top-1 minus top-2 combined score, computed for free while drafting), $\hat q(g)$ is the probability that a draft is accepted given that its prefix was accepted, and $\hat U(r)$ is the mean number of distinct experts per layer for $r$ verify rows under the given canvas rule. Both tables are estimated once, on held-out calibration prompts (Appendix~\ref{app:calib}). The search over $m$ is a loop of at most $m_{\max}+1$ steps on the CPU. Because acceptance remains exact, the policy is lossless for any $\hat q$ and $\hat U$. Their accuracy affects only cost.
+
+\paragraph{What we tried first and rejected.} A natural refinement is to predict each draft's \emph{own} experts from the canvas row that produced it, and price drafts individually. We measured that canvas rows (mask tokens) choose the same expert as the corresponding verify row (real token) in only \NumCanvasAgree\% of layer slots, against \NumChance\% for chance-level agreement under the empirical expert distribution. Routing of mask rows is not informative about routing of filled rows in this model, so~\eqref{eq:policy} uses the expected union $\hat U(r)$ instead.

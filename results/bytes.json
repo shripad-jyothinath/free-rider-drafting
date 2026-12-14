@@ -1,0 +1,12 @@
+{
+ "per_expert_per_layer": 12607488.0,
+ "layers": 40,
+ "attn_per_layer": 6578176,
+ "router_per_layer": 2638848,
+ "dense_per_pass": 368680960,
+ "head_sketch_per_pass": 285351936,
+ "draft_head_per_pass": 50429952,
+ "nhot": 24576,
+ "kv_bytes_per_position": 21120,
+ "ar_token_bytes_if_expert": 1158332416.0
+}

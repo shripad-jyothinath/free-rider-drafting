@@ -1,0 +1,11 @@
+\begin{tabular}{llrrr}
+\toprule
+Canvas routing & Drafts $m$ & GSM8K & HumanEval & WikiText-2 summ. \\
+\midrule
+-- (AR decoding) & 1 token & 1162 & 1163 & 1165 \\
+\midrule
+natural canvas & adaptive (avg 4.6) & 1339 (+15\%) & 1752 (+51\%) & nan (+nan\%) \\
+free-rider (FR) & adaptive (avg 1.7) & 1094 ($-$6\%) & 1098 ($-$6\%) & 1169 (+0\%) \\
+FR + 1 expert & adaptive (avg 2.3) & 1272 (+9\%) & 1367 (+18\%) & 1519 (+30\%) \\
+\bottomrule
+\end{tabular}

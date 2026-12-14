@@ -1,0 +1,16 @@
+engine/w
+engine/dl
+*.so
+*.tmp.so
+build.log
+__pycache__/
+results/*.jsonl
+results/*.log
+paper/*.aux
+paper/*.log
+paper/*.bbl
+paper/*.blg
+paper/*.out
+paper/*.fdb_latexmk
+paper/*.fls
+paper/main.pdf
