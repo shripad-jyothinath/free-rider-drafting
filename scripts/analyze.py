@@ -201,7 +201,7 @@ for mk in MODE:
     if cand: best[mk] = min(cand, key=lambda r: r["mb"][0])
 def R(tag): return next((r for r in rows if r["tag"] == tag), None)
 N = dict(NumEB=f"{EB/1e6:.1f}", NumExpertSet=f"{40*EB/1e6:.0f}", NumCzero=f"{C0/1e6:.0f}", NumExpertShareAR=f"{100*ar_parts_expert:.0f}",
-         NumCanvasAgree=f"{100*canvas_agree:.1f}", NumChance=f"{100*chance:.1f}", NumConsecSame=f"{100*consec_same:.1f}",
+         NumCanvasAgree=f"{100*canvas_agree:.1f}" if canvas_agree == canvas_agree else "??", NumChance=f"{100*chance:.1f}", NumConsecSame=f"{100*consec_same:.1f}",
          NumNhot=f"{BY['nhot']:,}".replace(",", "{,}"), NumMaxNew="160", NumConfigs=str(len([t for t in runs if t != "ar"])),
          NumEvalTokens=f"{sum(len(r['tokens']) for r in runs[ref_tag]):,}".replace(",", "{,}"),
          NumARmb=f"{AR_MB[0]:.0f}", NumSkip=f"{100*skip_frac:.1f}")
@@ -213,10 +213,17 @@ if dk:
     N.update(NumBestMb=f"{b['mb'][0]:.0f}", NumBestRel=f"{100*b['rel']:+.1f}".replace("-", "$-$"), NumBestTag=b["tag"].replace("_", "\\_"))
     if rel7: N["NumBestVsReleased"] = f"{100*(b['mb'][0]/rel7['mb'][0]-1):+.1f}".replace("-", "$-$")
     if not np.isnan(b["replay"]) and REP.get("ar"): N["NumBestReplayRel"] = f"{100*(b['replay']/(REP['ar']['tokens']/REP['ar']['seconds'])-1):+.1f}".replace("-", "$-$")
+EXPECTED = ["dink_m0b0", "dink_m1b0", "dink_m2b1", "dink_m2b2"] + [f"st_m{m}b0_nd{d}" for m in (0, 1) for d in (1, 2, 3, 4, 7)] + \
+           [f"st_m2b{b}_nd{d}" for b in (1, 2) for d in (2, 7)]
+macro = lambda tag: "Num" + re.sub(r"[^A-Za-z]", "", tag.replace("1", "one").replace("2", "two").replace("3", "three").replace("4", "four").replace("7", "seven").replace("0", "zero"))
+for tag in EXPECTED:                                   # placeholders so a partial run still compiles
+    for k in ("Mb", "Rel", "Tpp", "U", "Uv", "Acc", "M"): N[macro(tag) + k] = "??"
+for k in ("NumBestVsReleased", "NumBestReplayRel", "NumReplayBW", "NumARreplay", "NumReplayRho", "NumCanvasExtra", "NumStaticVsDink", "NumCanvasAgree"):
+    N.setdefault(k, "??")
 for tag in [t for t in runs if t != "ar"]:
     r = R(tag); nm = "Num" + re.sub(r"[^A-Za-z]", "", tag.replace("1", "one").replace("2", "two").replace("3", "three").replace("4", "four").replace("7", "seven").replace("0", "zero"))
     N[nm + "Mb"] = f"{r['mb'][0]:.0f}"; N[nm + "Rel"] = f"{100*r['rel']:+.1f}".replace("-", "$-$"); N[nm + "Tpp"] = f"{r['tpp'][0]:.2f}"; N[nm + "U"] = f"{r['ua']:.2f}"
-    N[nm + "Acc"] = f"{100*r['accr']:.0f}"; N[nm + "M"] = f"{r['ndr']:.2f}"
+    N[nm + "Acc"] = f"{100*r['accr']:.0f}"; N[nm + "M"] = f"{r['ndr']:.2f}"; N[nm + "Uv"] = f"{r['uv']:.2f}"
 for tag, nm in [("st_m0b0_nd7", "RelNatSeven"), ("st_m1b0_nd7", "RelFRSeven"), ("dink_m1b0", "RelFRDink"), ("dink_m0b0", "RelNatDink"),
                 ("dink_m2b1", "RelFRoneDink"), ("dink_m2b2", "RelFRtwoDink"), ("st_m2b1_nd7", "RelFRoneSeven")]:
     r = R(tag)
@@ -252,6 +259,11 @@ if fr_st and dkr:
     else:
         N["NumStaticVsDink"] = (f"This is {100*(1-dkr['mb'][0]/bs['mb'][0]):.1f}\\% below the best static count chosen in hindsight "
                                 f"($m={bs['nd']}$, {bs['mb'][0]:.0f}\\,MB), because the policy spends drafts only where the margin predicts acceptance.")
+tot_sec = 0.0
+for f_ in glob.glob(os.path.join(RES, "run_*.jsonl")):
+    for l in open(f_):
+        r = json.loads(l); tot_sec += r.get("sec", 0.0) or sum(x.get("tp", 0) + x.get("th", 0) + x.get("td", 0) for x in r["recs"])
+N["NumComputeHours"] = f"{max(1, round(tot_sec / 3600 * 1.3))}"     # + engine load / prefill overhead
 rp = [(r["mb"][0], REP[r["tag"]]["seconds"] / REP[r["tag"]]["tokens"]) for r in rows if r["tag"] in REP]
 if len(rp) > 2:
     rk = lambda v: np.argsort(np.argsort(v)); a, b = np.array(rp).T
