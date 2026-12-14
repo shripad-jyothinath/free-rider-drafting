@@ -111,13 +111,20 @@ for r in runs[ref_tag]:
         for rr in range(1, ev.shape[1] + 1):
             while len(uv_r) < rr: uv_r.append([])
             uv_r[rr - 1].append(np.mean([len(set(ev[l, :rr]) - {16}) for l in range(40)]))
-p_nonskip = 1 - skip_frac
+cnt0 = np.zeros((40, 17))
+for r in runs[ref_tag]:
+    for x in r["recs"]:
+        ev = np.array(x["ev"])
+        for j in range(x["A"] + 1): cnt0[np.arange(40), ev[:, j]] += 1
+pe = cnt0[:, :16] / cnt0[:, :16].sum(1, keepdims=True)                  # empirical per-layer expert frequencies
 R_ = np.arange(1, len(uv_r) + 1)
+indep_emp = [float(np.mean((1 - (1 - pe) ** r).sum(1))) for r in R_]
 fig, ax = plt.subplots(figsize=(3.4, 2.1))
-ax.plot(R_, [np.mean(u) for u in uv_r], "o-", ms=3, lw=1, label="measured (verify rows)")
-ax.plot(R_, 16 * (1 - (1 - p_nonskip / 16) ** R_), "--", lw=1, color="#d62728", label="independent uniform routing")
-ax.plot(R_, np.minimum(R_ * p_nonskip, 16), ":", lw=1, color="k", label="no sharing ($r\\cdot$P[non-skip])")
-ax.set_xlabel("verify rows in the pass $r$"); ax.set_ylabel("distinct experts per layer"); ax.legend(fontsize=6.5)
+ax.plot(R_, R_, ":", lw=1, color="k", label="no sharing")
+ax.plot(R_, 16 * (1 - (1 - 1 / 16) ** R_), "--", lw=1, color="#d62728", label="independent, uniform over 16")
+ax.plot(R_, indep_emp, "-.", lw=1, color="#ff7f0e", label="independent, empirical frequencies")
+ax.plot(R_, [np.mean(u) for u in uv_r], "o-", ms=3, lw=1.2, color="#1f77b4", label="measured (verify rows)")
+ax.set_xlabel("verify rows in the pass $r$"); ax.set_ylabel("distinct experts per layer"); ax.legend(fontsize=6.2, loc="upper left")
 fig.savefig(os.path.join(FIG, "union.pdf")); plt.close(fig)
 
 # oracle drafter: every draft accepted, nothing else routed (Prop. 2 reference point); KV at the mean context of the runs
@@ -126,14 +133,14 @@ oracle = [(C0 + KVP * meanctx + 40 * EB * np.mean(uv_r[t - 1])) / t / 1e6 for t 
 fig, ax = plt.subplots(figsize=(3.4, 2.3))
 for mk in MODE:
     rr = sorted([r for r in rows if r["mode"] == mk and r["policy"] == "st"], key=lambda r: r["nd"])
-    if not rr: continue
-    ax.errorbar([r["nd"] for r in rr], [r["mb"][0] for r in rr], yerr=[[r["mb"][0] - r["mb"][1] for r in rr], [r["mb"][2] - r["mb"][0] for r in rr]],
-                marker="o", ms=3, lw=1, capsize=2, color=COL[mk], label=MODE[mk])
-    for r in [r for r in rows if r["mode"] == mk and r["policy"] == "dink"]: ax.plot([r["ndr"]], [r["mb"][0]], marker="*", ms=8, color=COL[mk], ls="none")
+    if rr: ax.errorbar([r["nd"] for r in rr], [r["mb"][0] for r in rr], yerr=[[r["mb"][0] - r["mb"][1] for r in rr], [r["mb"][2] - r["mb"][0] for r in rr]],
+                       marker="o", ms=3, lw=1, capsize=2, color=COL[mk], label=MODE[mk])
+    for r in [r for r in rows if r["mode"] == mk and r["policy"] == "dink"]:
+        ax.plot([r["ndr"]], [r["mb"][0]], marker="*", ms=9, color=COL[mk], ls="none", mec="k", mew=0.4, label=None if rr else MODE[mk])
 ax.plot(range(0, len(oracle)), oracle, ":", color="k", lw=1, label="oracle drafter (all accepted)")
-ax.axhline(AR_MB[0], color="k", ls="--", lw=0.8); ax.text(7.05, AR_MB[0], "AR", va="center", fontsize=7)
+ax.axhline(AR_MB[0], color="k", ls="--", lw=0.8); ax.text(-0.2, AR_MB[0] + 15, "AR", va="bottom", fontsize=7); ax.set_xlim(-0.3, 7.3)
 ax.set_xlabel("drafts per pass $m$ (stars: adaptive policy at its mean $m$)"); ax.set_ylabel("weight + KV MB read per token")
-ax.legend(fontsize=6.2, loc="upper right"); fig.savefig(os.path.join(FIG, "bytes_vs_m.pdf")); plt.close(fig)
+ax.legend(fontsize=6, loc="upper right"); fig.savefig(os.path.join(FIG, "bytes_vs_m.pdf")); plt.close(fig)
 
 # ---- figure 3: calibration of acceptance vs draft margin
 if cal:
@@ -159,9 +166,10 @@ for i, r in enumerate(sel):
         ax.bar(i, v, bottom=bot, color=c, label=nm if i == 0 else None, width=0.7); bot += v
     lab.append("AR" if r["policy"] == "ar" else (("adapt. " if r["policy"] == "dink" else "m=7 ") + {"m0b0": "nat", "m1b0": "FR", "m2b1": "FR+1", "m2b2": "FR+2"}[r["mode"]]))
 ax.set_xticks(range(len(sel))); ax.set_xticklabels(lab, rotation=45, ha="right", fontsize=6.5); ax.set_ylabel("MB per token")
-ax.legend(fontsize=6, ncol=2, loc="upper left"); fig.savefig(os.path.join(FIG, "breakdown.pdf")); plt.close(fig)
+ax.set_ylim(0, ax.get_ylim()[1] * 1.32); ax.legend(fontsize=5.8, ncol=3, loc="upper center", bbox_to_anchor=(0.5, 1.0), handlelength=1, columnspacing=0.8)
+fig.savefig(os.path.join(FIG, "breakdown.pdf")); plt.close(fig)
 
-summary = dict(ar_mb=AR_MB, skip_frac=skip_frac, lossless_mismatches=mism, lossless_compared=compared, ar_match=ar_match, bytes=BY,
+summary = dict(indep_emp=indep_emp, ar_mb=AR_MB, skip_frac=skip_frac, lossless_mismatches=mism, lossless_compared=compared, ar_match=ar_match, bytes=BY,
                rows=[{k: (list(v) if isinstance(v, tuple) else v) for k, v in r.items()} for r in rows],
                union=[float(np.mean(u)) for u in uv_r], oracle=oracle)
 json.dump(summary, open(os.path.join(RES, "summary.json"), "w"), indent=1, default=float)
@@ -247,6 +255,14 @@ open(os.path.join(TAB, "tasks.tex"), "w").write("\n".join(T) + "\n")
 def tex_rel(x, d=1): return f"{100*x:+.{d}f}".replace("-", "$-$")
 r7 = R("st_m0b0_nd7")
 if r7: N["NumCanvasExtra"] = f"{r7['ua'] - r7['uv']:.1f}"
+N["NumUnionEight"] = f"{np.mean(uv_r[7]):.1f}" if len(uv_r) > 7 else "??"; N["NumIndepEight"] = f"{indep_emp[7]:.1f}" if len(indep_emp) > 7 else "??"
+if cal and "m1b0" in cal["q"]:                       # margin-blind ablation: same tables, q pooled over margins -> a fixed m
+    qb = float(np.dot(cal["q"]["m1b0"], cal["n"]["m1b0"]) / np.sum(cal["n"]["m1b0"])); U1 = cal["U"]["m1b0"]
+    cost = [(C0 + 40 * EB * U1[min(m + 1, len(U1) - 1)]) / sum(qb ** j for j in range(m + 1)) for m in range(8)]
+    mb_ = int(np.argmin(cost)); N["NumBlindQ"] = f"{100*qb:.0f}"; N["NumBlindM"] = str(mb_)
+    rb = R(f"st_m1b0_nd{mb_}") if mb_ > 0 else None
+    N["NumBlindMb"] = f"{rb['mb'][0]:.0f}" if rb else ("{:.0f}".format(AR_MB[0]) if mb_ == 0 else "??")
+    N["NumBlindRel"] = tex_rel(rb["rel"]) if rb else ("+0.0" if mb_ == 0 else "??")
 N["NumOracleTwo"] = f"{100*(1 - oracle[1]/AR_MB[0]):.0f}"; N["NumOracleEight"] = f"{100*(1 - oracle[min(7, len(oracle)-1)]/AR_MB[0]):.0f}"
 N["NumLosslessPairs"] = str(sum(compared.values())); N["NumLosslessMismatch"] = str(sum(mism.values()))
 if ar_match: N["NumARmatch"] = f"{ar_match['identical']}/{ar_match['total']} prompts"

@@ -15,7 +15,7 @@
 
 Table~\ref{tab:main} gives the main result. At the released setting ($m=7$, natural canvas), a pass commits \NumstmzerobzerondsevenTpp{} tokens but loads \NumstmzerobzerondsevenU{} experts per layer. Each committed token therefore costs \NumstmzerobzerondsevenMb{}\,MB, \NumstmzerobzerondsevenRel\% relative to AR decoding (\NumARmb\,MB). On a bandwidth-bound device, the released configuration would be \emph{slower} than not speculating at all.
 
-Figure~\ref{fig:breakdown} shows where the bytes go. Dense weights and the two heads are amortised over the committed tokens, as intended. Expert traffic, however, is not. Figure~\ref{fig:union} shows why: the number of distinct experts per layer grows almost linearly with the number of verify rows, close to the curve for independent routing. Two consecutive committed tokens choose the same expert in only \NumConsecSame\% of layer slots, against \NumChance\% under independent draws from the empirical expert distribution. A rejected draft therefore costs almost a full expert set (\NumExpertSet\,MB), while the dense part it could amortise is only \NumCzero\,MB per pass. On top of this, the canvas adds experts of its own, about \NumCanvasExtra{} per layer at $m=7$ (orange in Figure~\ref{fig:breakdown}), even though none of its outputs are kept.
+Figure~\ref{fig:breakdown} shows where the bytes go. Dense weights and the two heads are amortised over the committed tokens, as intended. Expert traffic, however, is not. Figure~\ref{fig:union} shows why: the number of distinct experts per layer grows almost linearly with the number of verify rows. Eight consecutive tokens use \NumUnionEight{} distinct experts per layer, out of 8 possible. That is fewer than independent draws from the empirical expert frequencies would give (\NumIndepEight), so routing has some temporal locality, but far too little to amortise experts. Two consecutive committed tokens choose the same expert in \NumConsecSame\% of layer slots, against \NumChance\% for independent draws. A rejected draft therefore costs almost a full expert set (\NumExpertSet\,MB), while the dense part it could amortise is only \NumCzero\,MB per pass. On top of this, the canvas adds experts of its own, about \NumCanvasExtra{} per layer at $m=7$ (orange in Figure~\ref{fig:breakdown}), even though none of its outputs are kept.
 
 \begin{figure}[t]
 \centering
@@ -26,7 +26,7 @@ Figure~\ref{fig:breakdown} shows where the bytes go. Dense weights and the two h
 \end{minipage}\hfill
 \begin{minipage}[t]{0.49\linewidth}\centering
 \includegraphics[width=\linewidth]{figs/union.pdf}
-\caption{Distinct experts per layer among the first $r$ verify rows of a pass, measured, against independent uniform routing and no sharing at all.}
+\caption{Distinct experts per layer among the first $r$ verify rows of a pass (measured on committed and rejected rows), against no sharing and against independent routing with uniform or empirical expert frequencies.}
 \label{fig:union}
 \end{minipage}
 \end{figure}
@@ -46,7 +46,7 @@ Free-rider routing removes the canvas from the expert bill. At $m=7$ it lowers t
 \label{fig:bytesm}
 \end{figure}
 
-Because rejected drafts are expensive, fewer drafts are better. Under FR, bytes per token fall monotonically as $m$ decreases from 7 (Figure~\ref{fig:bytesm}). The byte-aware policy chooses on average \NumdinkmonebzeroM{} drafts per pass, more when the drafting head is confident and none when it is not. It reaches \NumdinkmonebzeroMb\,MB per token, \NumdinkmonebzeroRel\% relative to AR and \NumBestVsReleased\% relative to the released configuration. \NumStaticVsDink
+Because rejected drafts are expensive, fewer drafts are better. Under FR, bytes per token fall monotonically as $m$ decreases from 7 (Figure~\ref{fig:bytesm}). The byte-aware policy chooses on average \NumdinkmonebzeroM{} drafts per pass, more when the drafting head is confident and none when it is not. It reaches \NumdinkmonebzeroMb\,MB per token, \NumdinkmonebzeroRel\% relative to AR and \NumBestVsReleased\% relative to the released configuration. \NumStaticVsDink{} As an ablation of the margin signal, a \emph{margin-blind} policy uses the same calibration tables but pools $\hat q$ over margins ($\bar q=\NumBlindQ\%$). It then picks the same count in every pass, $m=\NumBlindM$, which yields \NumBlindMb\,MB per token (\NumBlindRel\%).
 
 The oracle curve in Figure~\ref{fig:bytesm} puts these numbers in context. With every draft accepted, ZAYA's weak routing locality would still allow \NumOracleTwo\% savings at two tokens per pass and \NumOracleEight\% at eight. The gap between the oracle and every real configuration is caused by rejected drafts. With acceptance rates of \NumdinkmonebzeroAcc--\NumstmzerobzerondsevenAcc\% per draft, the drafter, not the MoE, is the binding constraint. Free-rider routing and the draft-count policy remove the avoidable part of the expert cost, namely the canvas and drafts that are unlikely to be accepted. They cannot remove the cost of drafts that look likely to be accepted and then fail.
 
